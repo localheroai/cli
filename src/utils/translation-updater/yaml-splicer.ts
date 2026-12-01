@@ -430,7 +430,10 @@ function computeDeletionRange(
   let end = contentEnd;
   if (end > 0 && source[end - 1] !== '\n') {
     const lineEnd = source.indexOf('\n', end);
-    end = lineEnd === -1 ? source.length : lineEnd + 1;
+    const rest = source.slice(end, lineEnd === -1 ? source.length : lineEnd).trim();
+    if (rest === '' || rest.startsWith('#')) {
+      end = lineEnd === -1 ? source.length : lineEnd + 1;
+    }
   }
   return { start, end };
 }

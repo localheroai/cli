@@ -186,4 +186,36 @@ describe('readSourceYamlComments', () => {
     expect(readSourceYamlComments('en: [unclosed', 'en')).toEqual({});
     expect(readSourceYamlComments('', 'en')).toEqual({});
   });
+
+  it('reads an inline comment after a flow array or a block scalar header', () => {
+    const content = lines(
+      'en:',
+      '  days: [Mon, Tue] # Weekday names',
+      '  body: | # Email body',
+      '    Hello',
+      '  lines: # Address lines',
+      '    - Street'
+    );
+
+    expect(readSourceYamlComments(content, 'en')).toEqual({
+      days: { own: 'Weekday names', parents: [] },
+      body: { own: 'Email body', parents: [] },
+      lines: { own: 'Address lines', parents: [] }
+    });
+  });
+
+  it('follows a map alias so descriptions use the names the keys get', () => {
+    const content = lines(
+      'shared: &common',
+      '  # Page heading',
+      '  title: Users',
+      'en:',
+      '  # User list',
+      '  users: *common'
+    );
+
+    expect(readSourceYamlComments(content, 'en')).toEqual({
+      'users.title': { own: 'Page heading', parents: ['User list'] }
+    });
+  });
 });

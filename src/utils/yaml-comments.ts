@@ -1,4 +1,4 @@
-import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, LineCounter, Scalar, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
 import { CLDR_PLURAL_CATEGORIES } from './translation-updater/common.js';
 
 export interface KeyComment {
@@ -50,16 +50,18 @@ class CommentSource {
   // The comment after a key's value on the key's own line.
   private inlineComment(pair: Pair, keyStart: number, keyEnd: number): string | undefined {
     const line = this.lineOf(keyStart);
+    const value = pair.value as { range?: [number, number, number] } | null;
+    const blockScalar = isScalar(value) && (value.type === Scalar.BLOCK_LITERAL || value.type === Scalar.BLOCK_FOLDED);
     let from = keyEnd;
-    const valueRange = isScalar(pair.value) ? pair.value.range : undefined;
-    if (valueRange) {
-      if (this.lineOf(valueRange[1]) === line) {
-        from = Math.max(from, valueRange[1]);
-      } else if (this.lineOf(valueRange[0]) === line) {
+    if (value?.range && !blockScalar) {
+      if (this.lineOf(value.range[1]) === line) {
+        from = Math.max(from, value.range[1]);
+      } else if (this.lineOf(value.range[0]) === line) {
         return undefined;
       }
     }
-    const rest = this.lineTexts[line].slice(from - this.lineStart(line)).replace(/^\s*:?\s*/, '');
+    let rest = this.lineTexts[line].slice(from - this.lineStart(line)).replace(/^\s*:?\s*/, '');
+    if (blockScalar) rest = rest.replace(/^[|>][-+0-9]*\s*/, '');
     return rest.startsWith('#') ? commentText([rest]) : undefined;
   }
 
@@ -147,12 +149,14 @@ function commentsBelow(source: CommentSource, root: YAMLMap): KeyComments {
     comments[name] = own === undefined ? { parents } : { own, parents };
   };
 
-  const walk = (map: YAMLMap, prefix: string, parents: string[]): void => {
+  const walk = (map: YAMLMap, prefix: string, parents: string[], visiting: Set<YAMLMap>): void => {
+    if (visiting.has(map)) return;
+    visiting.add(map);
     for (const pair of map.items) {
       if (!isScalar(pair.key)) continue;
       const name = prefix ? `${prefix}.${pair.key.value}` : String(pair.key.value);
       const own = source.keyComment(pair);
-      const value = pair.value;
+      const value = isAlias(pair.value) ? pair.value.resolve(source.doc) : pair.value;
 
       if (isMap(value) && isPluralGroup(value)) {
         for (const form of value.items) {
@@ -160,13 +164,14 @@ function commentsBelow(source: CommentSource, root: YAMLMap): KeyComments {
           add(`${name}.${form.key.value}`, source.keyComment(form) ?? own, parents);
         }
       } else if (isMap(value)) {
-        walk(value, name, own === undefined ? parents : [...parents, own]);
+        walk(value, name, own === undefined ? parents : [...parents, own], visiting);
       } else {
         add(name, own, parents);
       }
     }
+    visiting.delete(map);
   };
 
-  walk(root, '', []);
+  walk(root, '', [], new Set());
   return comments;
 }

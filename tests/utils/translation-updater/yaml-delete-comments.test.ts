@@ -59,4 +59,10 @@ describe('spliceYamlDelete with comments', () => {
       d: { own: 'D', parents: [] }
     });
   });
+
+  it('keeps the rest of a flow mapping line', () => {
+    const source = lines('en:', '  group: {keep: Keep, old: Old}', '  title: Users');
+
+    expect(yaml.parse(remove(source, ['group.old']))).toEqual({ en: { group: { keep: 'Keep' }, title: 'Users' } });
+  });
 });
