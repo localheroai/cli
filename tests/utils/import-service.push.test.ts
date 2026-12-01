@@ -100,4 +100,70 @@ describe('pushTranslations with ignoreMatcher', () => {
     expect(decoded).toContain('navigation');
     expect(decoded).toContain('home: "Home"');
   });
+
+  const config = {
+    schemaVersion: '1.0',
+    projectId: 'test',
+    sourceLocale: 'en',
+    outputLocales: ['sv'],
+    translationFiles: { paths: ['.'] },
+    lastSyncedAt: null
+  };
+
+  type CommentsCall = { translations: Array<MockTranslationPayload & { comments?: unknown }> };
+
+  it('sends the comments of a source YAML file, read before ignored keys are removed', async () => {
+    mockBulkUpdate.mockResolvedValue({ import: { status: 'completed', id: 'test-import', statistics: {} } });
+    await fs.writeFile(
+      path.join(tmp, 'en.yml'),
+      'en:\n  # Internal note\n  secret: S\n  # Page heading\n  title: Users\n  plain: Plain\n',
+      'utf8'
+    );
+    await fs.writeFile(path.join(tmp, 'sv.yml'), 'sv:\n  # Rubrik\n  title: Användare\n', 'utf8');
+
+    const { importService } = await import('../../src/utils/import-service.js');
+    const { createIgnoreMatcher } = await import('../../src/utils/ignore-keys.js');
+    await importService.pushTranslations(config, tmp, { force: true, ignoreMatcher: createIgnoreMatcher(['secret']) });
+
+    const call = mockBulkUpdate.mock.calls[0]?.[0] as CommentsCall;
+    const source = call.translations.find((t) => t.language === 'en');
+    const target = call.translations.find((t) => t.language === 'sv');
+    expect(source?.comments).toEqual({ title: { own: 'Page heading', parents: [] } });
+    expect(target).not.toHaveProperty('comments');
+  });
+
+  it('sends an empty map for a source YAML file without comments, and none for JSON', async () => {
+    mockBulkUpdate.mockResolvedValue({ import: { status: 'completed', id: 'test-import', statistics: {} } });
+    await fs.writeFile(path.join(tmp, 'en.yml'), 'en:\n  title: Users\n', 'utf8');
+    await fs.writeFile(path.join(tmp, 'en.json'), '{"en": {"title": "Users"}}', 'utf8');
+
+    const { importService } = await import('../../src/utils/import-service.js');
+    await importService.pushTranslations(config, tmp, { force: true, ignoreMatcher: () => false });
+
+    const call = mockBulkUpdate.mock.calls[0]?.[0] as CommentsCall;
+    expect(call.translations.find((t) => t.filename === 'en.yml')?.comments).toEqual({});
+    expect(call.translations.find((t) => t.filename === 'en.json')).not.toHaveProperty('comments');
+  });
+
+  it('sends the comments of a source YAML file on the first import', async () => {
+    mockCreateImport.mockResolvedValue({ import: { status: 'completed', id: 'test-import', statistics: {} } });
+    await fs.writeFile(path.join(tmp, 'en.yml'), 'en:\n  # Page heading\n  title: Users\n', 'utf8');
+
+    const { importService } = await import('../../src/utils/import-service.js');
+    await importService.importTranslations(config, tmp);
+
+    const call = mockCreateImport.mock.calls[0]?.[0] as CommentsCall;
+    expect(call.translations.find((t) => t.language === 'en')?.comments).toEqual({ title: { own: 'Page heading', parents: [] } });
+  });
+
+  it('sends no comments for a source YAML file it can\'t read', async () => {
+    mockBulkUpdate.mockResolvedValue({ import: { status: 'completed', id: 'test-import', statistics: {} } });
+    await fs.writeFile(path.join(tmp, 'en.yml'), 'en:\n  # Title\n  a: "x"#c\n', 'utf8');
+
+    const { importService } = await import('../../src/utils/import-service.js');
+    await importService.pushTranslations(config, tmp, { force: true, ignoreMatcher: () => false });
+
+    const call = mockBulkUpdate.mock.calls[0]?.[0] as CommentsCall;
+    expect(call.translations.find((t) => t.filename === 'en.yml')).not.toHaveProperty('comments');
+  });
 });

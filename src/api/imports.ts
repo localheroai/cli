@@ -1,6 +1,7 @@
 import { getApiKey } from '../utils/auth.js';
 import { apiRequest } from './client.js';
 import type { PrunableKey } from '../types/index.js';
+import type { KeyComments } from '../utils/yaml-comments.js';
 
 export type { PrunableKey };
 
@@ -11,6 +12,7 @@ export interface TranslationPayload {
   content: string;
   keys?: Array<{ name: string; context: string | null }>;
   multi_language?: boolean;
+  comments?: KeyComments;
 }
 
 export interface CreateImportParams {

@@ -8,6 +8,7 @@ import { TranslationBatch } from './translation-processor.js';
 import { findMissingPoTranslations, createUniqueKey, PLURAL_PREFIX, PLURAL_SUFFIX_REGEX } from './po-utils.js';
 import { filterKeys, RemovedKey } from './ignore-keys.js';
 import { documentTargetPath, isDocumentPath } from './documents.js';
+import { readSourceYamlComments, type KeyComments } from './yaml-comments.js';
 
 const POT_EXTENSION = '.pot';
 
@@ -481,6 +482,22 @@ export function findMissingTranslationsByLocale(
   return { missing: missingByLocale, removed: allRemoved };
 }
 
+function sourceFileComments(sourceFile: TranslationFile): KeyComments | undefined {
+  if (!['yml', 'yaml'].includes(sourceFile.format.toLowerCase()) || !sourceFile.content) return undefined;
+  return readSourceYamlComments(Buffer.from(sourceFile.content, 'base64').toString(), sourceFile.locale);
+}
+
+// A generated plural form is translated from its group's .other, which carries the description.
+function commentsForKeys(
+  fileComments: KeyComments,
+  keys: Record<string, TranslationWithMetadata | { value: TranslationPrimitiveValue }>
+): KeyComments {
+  const names = Object.entries(keys).flatMap(([name, value]) =>
+    'sourceKey' in value && typeof value.sourceKey === 'string' ? [name, value.sourceKey] : [name]
+  );
+  return Object.fromEntries(names.filter(name => fileComments[name]).map(name => [name, fileComments[name]]));
+}
+
 /**
  * Batch missing keys by source file (optimized for unique key sets)
  * @param sourceFiles Array of source translation files
@@ -587,6 +604,8 @@ export function batchKeysWithMissing(
       chunkedKeys.push(chunk);
     }
 
+    const fileComments = sourceFileComments(sourceFile);
+
     for (const keyChunk of chunkedKeys) {
       const contentObj: { keys: Record<string, TranslationWithMetadata | { value: TranslationPrimitiveValue }> } = { keys: {} };
 
@@ -604,7 +623,8 @@ export function batchKeysWithMissing(
           path: sourceFile.path,
           format: sourceFile.format,
           content: Buffer.from(JSON.stringify(contentObj)).toString('base64'),
-          ...(sourceFile.multiLanguage === true && { multi_language: true })
+          ...(sourceFile.multiLanguage === true && { multi_language: true }),
+          ...(fileComments && { comments: commentsForKeys(fileComments, contentObj.keys) })
         },
         localeEntries: data.localeEntries,
         locales: Array.from(data.locales)

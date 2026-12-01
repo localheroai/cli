@@ -13,6 +13,7 @@
  */
 import yaml from 'yaml';
 import { tryParseJsonArray } from './common.js';
+import { commentStartFinder } from '../yaml-comments.js';
 
 type YamlMap = yaml.YAMLMap;
 type YamlNode = yaml.Node | yaml.YAMLMap | yaml.YAMLSeq | yaml.Scalar;
@@ -415,16 +416,21 @@ function locateDeletionTarget(
   return { keyPath, parentMap: current, leafKey, leafItem, ancestorChain };
 }
 
-function computeDeletionRange(
-  source: string,
-  keyRange: [number, number, number],
-  nodeEnd: number
-): { start: number; end: number } {
-  let start = keyRange[0];
+// A block collection's range runs over comment lines after its last item, which
+// belong to the next key, so its content ends where its last item's content ends.
+function contentEnd(node: YamlNode | null): number | null {
+  if ((yaml.isMap(node) || yaml.isSeq(node)) && !node.flow && node.items.length > 0) {
+    const last = node.items[node.items.length - 1];
+    return yaml.isPair(last) ? contentEnd((last.value ?? last.key) as YamlNode) : contentEnd(last as YamlNode);
+  }
+  const range = node ? getNodeRange(node) : null;
+  return range ? range[1] : null;
+}
+
+function trimDeletionRange(source: string, start: number, end: number): { start: number; end: number } {
   while (start > 0 && (source[start - 1] === ' ' || source[start - 1] === '\t')) {
     start--;
   }
-  let end = nodeEnd;
   if (end > 0 && source[end - 1] !== '\n') {
     while (end < source.length && (source[end] === ' ' || source[end] === '\t')) {
       end++;
@@ -436,13 +442,32 @@ function computeDeletionRange(
   return { start, end };
 }
 
-function patchForItem(source: string, item: yaml.Pair): Patch | null {
+// A block key goes with the comment lines above it (its description) and its
+// inline comment. Its full node range isn't used: that also covers comment lines
+// belonging to the next key. Flow map entries keep their full range, which
+// includes the separator.
+function patchForItem(
+  source: string,
+  item: yaml.Pair,
+  inFlowMap: boolean,
+  commentStart: (offset: number) => number
+): Patch | null {
   const keyRange = getNodeRange(item.key as YamlNode);
   if (!keyRange) return null;
   const valueRange = item.value ? getNodeRange(item.value as YamlNode) : null;
-  const nodeEnd = valueRange ? valueRange[2] : keyRange[2];
-  const { start, end } = computeDeletionRange(source, keyRange, nodeEnd);
-  return { start, end, text: '' };
+  if (inFlowMap) {
+    const { start, end } = trimDeletionRange(source, keyRange[0], valueRange ? valueRange[2] : keyRange[2]);
+    return { start, end, text: '' };
+  }
+
+  const start = commentStart(keyRange[0]);
+  let end = contentEnd(item.value as YamlNode) ?? keyRange[1];
+  const lineEnd = source.indexOf('\n', end);
+  const rest = source.slice(end, lineEnd === -1 ? source.length : lineEnd).trim();
+  if (rest === '' || rest.startsWith('#')) {
+    end = lineEnd === -1 ? source.length : lineEnd + 1;
+  }
+  return { ...trimDeletionRange(source, start, end), text: '' };
 }
 
 export interface SpliceDeleteResult {
@@ -515,6 +540,8 @@ export function spliceYamlDelete(
 
   const patches: Patch[] = [];
   const emittedItems = new Set<yaml.Pair>();
+  const findCommentStart = commentStartFinder(source);
+  const rootItems = new Set((doc.contents as YamlMap).items);
 
   for (const target of targets) {
     let outermostCollapsedItem: yaml.Pair | null = null;
@@ -533,7 +560,12 @@ export function spliceYamlDelete(
     const itemToEmit = outermostCollapsedItem ?? target.leafItem;
     if (emittedItems.has(itemToEmit)) continue;
 
-    const patch = patchForItem(source, itemToEmit);
+    // Comments above the locale wrapper are file headers, not a description.
+    const commentStart = rootItems.has(itemToEmit) ? (offset: number) => offset : findCommentStart;
+    const parentMap = itemToEmit === target.leafItem
+      ? target.parentMap
+      : target.ancestorChain.find(ancestor => ancestor.itemInParent === itemToEmit)?.map;
+    const patch = patchForItem(source, itemToEmit, Boolean(parentMap?.flow), commentStart);
     if (patch) {
       patches.push(patch);
       emittedItems.add(itemToEmit);
