@@ -181,10 +181,17 @@ describe('readSourceYamlComments', () => {
     });
   });
 
-  it('returns an empty map for a file without comments or with a parse error', () => {
+  it('returns an empty map for a file without comments', () => {
     expect(readSourceYamlComments(lines('en:', '  title: Users'), 'en')).toEqual({});
-    expect(readSourceYamlComments('en: [unclosed', 'en')).toEqual({});
-    expect(readSourceYamlComments('', 'en')).toEqual({});
+  });
+
+  // An empty map would clear every description in the file, so a file that can't
+  // be read sends no map at all.
+  it('returns nothing for a file it can\'t read', () => {
+    expect(readSourceYamlComments('en: [unclosed', 'en')).toBeUndefined();
+    expect(readSourceYamlComments(lines('en:', '  # Title', '  a: "x"#c'), 'en')).toBeUndefined();
+    expect(readSourceYamlComments(lines('en:', '  a: x', '---'), 'en')).toBeUndefined();
+    expect(readSourceYamlComments('', 'en')).toBeUndefined();
   });
 
   it('reads an inline comment after a flow array or a block scalar header', () => {

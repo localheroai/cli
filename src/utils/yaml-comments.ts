@@ -134,10 +134,11 @@ function isPluralGroup(map: YAMLMap): boolean {
 /**
  * Reads key descriptions from the comments in a source YAML file. Keys are
  * named without the locale wrapper, if the file has one, so names match the payload.
+ * Undefined when the file can't be read: an empty map would clear its descriptions.
  */
-export function readSourceYamlComments(content: string, sourceLocale: string): KeyComments {
+export function readSourceYamlComments(content: string, sourceLocale: string): KeyComments | undefined {
   const source = new CommentSource(content);
-  if (!source.valid || !isMap(source.doc.contents)) return {};
+  if (!source.valid || !isMap(source.doc.contents)) return undefined;
   const localeMap = source.doc.get(sourceLocale, true);
   return commentsBelow(source, isMap(localeMap) ? localeMap : source.doc.contents);
 }

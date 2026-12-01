@@ -334,7 +334,7 @@ async function readSourceComments(
 ): Promise<KeyComments | undefined> {
   if (getFileFormat(filePath) !== 'yaml') return undefined;
   const comments = readSourceYamlComments(await fs.readFile(filePath, 'utf8'), sourceLocale);
-  if (!ignoreMatcher) return comments;
+  if (!comments || !ignoreMatcher) return comments;
   return Object.fromEntries(Object.entries(comments).filter(([name]) => !ignoreMatcher(name)));
 }
 

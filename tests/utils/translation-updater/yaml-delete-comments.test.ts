@@ -65,4 +65,32 @@ describe('spliceYamlDelete with comments', () => {
 
     expect(yaml.parse(remove(source, ['group.old']))).toEqual({ en: { group: { keep: 'Keep' }, title: 'Users' } });
   });
+
+  it('keeps the next key\'s comment when the deleted group ends just above it', () => {
+    const source = lines('en:', '  g:', '    a: 1', '    # about c', '  c: z');
+
+    expect(readSourceYamlComments(remove(source, ['g.a']), 'en')).toEqual({ c: { own: 'about c', parents: [] } });
+  });
+
+  describe('value shapes', () => {
+    const cases: Array<[string, string]> = [
+      ['an empty value', '  a:'],
+      ['an empty value with a comment', '  a: # note'],
+      ['an array', '  a:\n    - x\n    - y'],
+      ['a kept block scalar', '  a: |+\n    text\n'],
+      ['a stripped block scalar', '  a: |-\n    text'],
+      ['a folded block scalar', '  a: >\n    long\n    text'],
+      ['a multi-line quoted value', '  a: "one\n    two"'],
+      ['a multi-line plain value', '  a: one\n    two'],
+      ['a nested map', '  a:\n    inner: x']
+    ];
+
+    it.each(cases)('deletes %s and keeps the next key', (_shape, entry) => {
+      expect(remove(`en:\n${entry}\n  b: x\n`, ['a'])).toBe(lines('en:', '  b: x'));
+    });
+
+    it('deletes the last key of a file without a trailing newline', () => {
+      expect(remove('en:\n  b: x\n  a: y', ['a'])).toBe(lines('en:', '  b: x'));
+    });
+  });
 });

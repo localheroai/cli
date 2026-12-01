@@ -416,6 +416,17 @@ function locateDeletionTarget(
   return { keyPath, parentMap: current, leafKey, leafItem, ancestorChain };
 }
 
+// A block collection's range runs over comment lines after its last item, which
+// belong to the next key, so its content ends where its last item's content ends.
+function contentEnd(node: YamlNode | null): number | null {
+  if ((yaml.isMap(node) || yaml.isSeq(node)) && !node.flow && node.items.length > 0) {
+    const last = node.items[node.items.length - 1];
+    return yaml.isPair(last) ? contentEnd((last.value ?? last.key) as YamlNode) : contentEnd(last as YamlNode);
+  }
+  const range = node ? getNodeRange(node) : null;
+  return range ? range[1] : null;
+}
+
 function trimDeletionRange(source: string, start: number, end: number): { start: number; end: number } {
   while (start > 0 && (source[start - 1] === ' ' || source[start - 1] === '\t')) {
     start--;
@@ -450,7 +461,7 @@ function patchForItem(
   }
 
   const start = commentStart(keyRange[0]);
-  let end = valueRange ? valueRange[1] : keyRange[1];
+  let end = contentEnd(item.value as YamlNode) ?? keyRange[1];
   const lineEnd = source.indexOf('\n', end);
   const rest = source.slice(end, lineEnd === -1 ? source.length : lineEnd).trim();
   if (rest === '' || rest.startsWith('#')) {

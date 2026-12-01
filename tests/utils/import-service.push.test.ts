@@ -155,4 +155,15 @@ describe('pushTranslations with ignoreMatcher', () => {
     const call = mockCreateImport.mock.calls[0]?.[0] as CommentsCall;
     expect(call.translations.find((t) => t.language === 'en')?.comments).toEqual({ title: { own: 'Page heading', parents: [] } });
   });
+
+  it('sends no comments for a source YAML file it can\'t read', async () => {
+    mockBulkUpdate.mockResolvedValue({ import: { status: 'completed', id: 'test-import', statistics: {} } });
+    await fs.writeFile(path.join(tmp, 'en.yml'), 'en:\n  # Title\n  a: "x"#c\n', 'utf8');
+
+    const { importService } = await import('../../src/utils/import-service.js');
+    await importService.pushTranslations(config, tmp, { force: true, ignoreMatcher: () => false });
+
+    const call = mockBulkUpdate.mock.calls[0]?.[0] as CommentsCall;
+    expect(call.translations.find((t) => t.filename === 'en.yml')).not.toHaveProperty('comments');
+  });
 });
