@@ -1,4 +1,4 @@
-import { isMap, isScalar, LineCounter, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
+import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
 import { CLDR_PLURAL_CATEGORIES } from './translation-updater/common.js';
 
 export interface KeyComment {
@@ -31,47 +31,58 @@ class CommentSource {
     return this.doc.errors.length === 0;
   }
 
-  lineOf(offset: number): number {
-    return this.lineCounter.linePos(offset).line - 1;
+  commentStart(keyOffset: number): number {
+    const range = this.commentLinesAbove(keyOffset);
+    return range ? this.lineStart(range.start) : keyOffset;
   }
 
-  lineStart(line: number): number {
-    return line === 0 ? 0 : this.lineCounter.lineStarts[line];
+  keyComment(pair: Pair): string | undefined {
+    const key = pair.key;
+    if (!isScalar(key) || !key.range) return undefined;
+    return joinComments(this.commentAbove(key.range[0]), this.inlineComment(pair, key.range[0], key.range[1]));
   }
 
-  startsOwnLine(offset: number): boolean {
-    const line = this.lineOf(offset);
-    return this.content.slice(this.lineStart(line), offset).trim() === '';
+  private commentAbove(keyOffset: number): string | undefined {
+    const range = this.commentLinesAbove(keyOffset);
+    return range ? commentText(this.lineTexts.slice(range.start, range.end)) : undefined;
   }
 
-  // The comment-only lines directly above a line, up to a blank or any other line.
-  commentLinesAbove(line: number): LineRange | null {
+  // The comment after a key's value on the key's own line.
+  private inlineComment(pair: Pair, keyStart: number, keyEnd: number): string | undefined {
+    const line = this.lineOf(keyStart);
+    let from = keyEnd;
+    const valueRange = isScalar(pair.value) ? pair.value.range : undefined;
+    if (valueRange) {
+      if (this.lineOf(valueRange[1]) === line) {
+        from = Math.max(from, valueRange[1]);
+      } else if (this.lineOf(valueRange[0]) === line) {
+        return undefined;
+      }
+    }
+    const rest = this.lineTexts[line].slice(from - this.lineStart(line)).replace(/^\s*:?\s*/, '');
+    return rest.startsWith('#') ? commentText([rest]) : undefined;
+  }
+
+  // The comment-only lines directly above a key, up to a blank or any other line.
+  private commentLinesAbove(keyOffset: number): LineRange | null {
+    if (!this.startsOwnLine(keyOffset)) return null;
+    const line = this.lineOf(keyOffset);
     let start = line;
     while (start > 0 && this.isCommentLine(start - 1)) start--;
     return start === line ? null : { start, end: line };
   }
 
-  commentAbove(keyOffset: number): string | undefined {
-    if (!this.startsOwnLine(keyOffset)) return undefined;
-    const range = this.commentLinesAbove(this.lineOf(keyOffset));
-    if (!range) return undefined;
-    return commentText(this.lineTexts.slice(range.start, range.end));
+  private startsOwnLine(offset: number): boolean {
+    const line = this.lineOf(offset);
+    return this.content.slice(this.lineStart(line), offset).trim() === '';
   }
 
-  // The comment after a key's value on the key's own line.
-  inlineComment(pair: Pair): string | undefined {
-    const key = pair.key;
-    if (!isScalar(key) || !key.range) return undefined;
-    const line = this.lineOf(key.range[0]);
-    const value = pair.value;
-    let from = key.range[1];
-    if (isScalar(value) && value.range && this.lineOf(value.range[1]) === line) {
-      from = Math.max(from, value.range[1]);
-    } else if (isScalar(value) && value.range && this.lineOf(value.range[0]) === line) {
-      return undefined;
-    }
-    const rest = this.lineTexts[line].slice(from - this.lineStart(line)).replace(/^\s*:?\s*/, '');
-    return rest.startsWith('#') ? commentText([rest]) : undefined;
+  private lineOf(offset: number): number {
+    return this.lineCounter.linePos(offset).line - 1;
+  }
+
+  private lineStart(line: number): number {
+    return line === 0 ? 0 : this.lineCounter.lineStarts[line];
   }
 
   private isCommentLine(line: number): boolean {
@@ -84,7 +95,7 @@ class CommentSource {
         this.markScalarLines(pair.key);
         this.markScalarLines(pair.value);
       }
-    } else if (node && typeof node === 'object' && 'items' in node && Array.isArray(node.items)) {
+    } else if (isSeq(node)) {
       node.items.forEach(item => this.markScalarLines(item));
     } else if (isScalar(node) && node.range) {
       const last = this.lineOf(Math.max(node.range[0], node.range[1] - 1));
@@ -99,11 +110,7 @@ class CommentSource {
  */
 export function commentStartFinder(content: string): (keyOffset: number) => number {
   const source = new CommentSource(content);
-  return (keyOffset) => {
-    if (!source.valid || !source.startsOwnLine(keyOffset)) return keyOffset;
-    const range = source.commentLinesAbove(source.lineOf(keyOffset));
-    return range ? source.lineStart(range.start) : keyOffset;
-  };
+  return (keyOffset) => (source.valid ? source.commentStart(keyOffset) : keyOffset);
 }
 
 function commentText(rows: string[]): string | undefined {
@@ -122,53 +129,35 @@ function isPluralGroup(map: YAMLMap): boolean {
   );
 }
 
-function subtree(source: CommentSource, path: string[]): YAMLMap | null {
-  const node = path.length > 0 ? source.doc.getIn(path, true) : source.doc.contents;
-  return isMap(node) ? node : null;
-}
-
 /**
- * Reads key descriptions from the comments in a YAML file. `path` is the subtree
- * that holds the keys (the locale wrapper, if any), so names match the payload.
+ * Reads key descriptions from the comments in a source YAML file. Keys are
+ * named without the locale wrapper, if the file has one, so names match the payload.
  */
-export function readYamlComments(content: string, path: string[]): KeyComments {
-  const source = new CommentSource(content);
-  return source.valid ? commentsBelow(source, subtree(source, path)) : {};
-}
-
-// Keys of a source file are named without its locale wrapper, if it has one.
 export function readSourceYamlComments(content: string, sourceLocale: string): KeyComments {
   const source = new CommentSource(content);
-  if (!source.valid) return {};
-  const wrapped = isMap(source.doc.contents) && isMap(source.doc.get(sourceLocale, true));
-  return commentsBelow(source, subtree(source, wrapped ? [sourceLocale] : []));
+  if (!source.valid || !isMap(source.doc.contents)) return {};
+  const localeMap = source.doc.get(sourceLocale, true);
+  return commentsBelow(source, isMap(localeMap) ? localeMap : source.doc.contents);
 }
 
-function commentsBelow(source: CommentSource, root: YAMLMap | null): KeyComments {
-  if (!root) return {};
-
+function commentsBelow(source: CommentSource, root: YAMLMap): KeyComments {
   const comments: KeyComments = {};
   const add = (name: string, own: string | undefined, parents: string[]): void => {
     if (own === undefined && parents.length === 0) return;
     comments[name] = own === undefined ? { parents } : { own, parents };
-  };
-  const ownComment = (pair: Pair): string | undefined => {
-    const key = pair.key;
-    if (!isScalar(key) || !key.range) return undefined;
-    return joinComments(source.commentAbove(key.range[0]), source.inlineComment(pair));
   };
 
   const walk = (map: YAMLMap, prefix: string, parents: string[]): void => {
     for (const pair of map.items) {
       if (!isScalar(pair.key)) continue;
       const name = prefix ? `${prefix}.${pair.key.value}` : String(pair.key.value);
-      const own = ownComment(pair);
+      const own = source.keyComment(pair);
       const value = pair.value;
 
       if (isMap(value) && isPluralGroup(value)) {
         for (const form of value.items) {
           if (!isScalar(form.key)) continue;
-          add(`${name}.${form.key.value}`, ownComment(form) ?? own, parents);
+          add(`${name}.${form.key.value}`, source.keyComment(form) ?? own, parents);
         }
       } else if (isMap(value)) {
         walk(value, name, own === undefined ? parents : [...parents, own]);

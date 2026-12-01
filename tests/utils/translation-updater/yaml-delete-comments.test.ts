@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@jest/globals';
 import yaml from 'yaml';
 import { spliceYamlDelete } from '../../../src/utils/translation-updater/yaml-splicer.js';
-import { readYamlComments } from '../../../src/utils/yaml-comments.js';
+import { readSourceYamlComments } from '../../../src/utils/yaml-comments.js';
 
 const lines = (...rows: string[]): string => `${rows.join('\n')}\n`;
 
@@ -40,7 +40,7 @@ describe('spliceYamlDelete with comments', () => {
 
     const output = remove(source, ['old']);
 
-    expect(readYamlComments(output, ['en'])).toEqual({ next: { own: 'next own', parents: [] } });
+    expect(readSourceYamlComments(output, 'en')).toEqual({ next: { own: 'next own', parents: [] } });
   });
 
   it('keeps the file header when the last key goes', () => {
@@ -54,7 +54,7 @@ describe('spliceYamlDelete with comments', () => {
 
     const output = remove(source, ['a', 'c']);
 
-    expect(readYamlComments(output, ['en'])).toEqual({
+    expect(readSourceYamlComments(output, 'en')).toEqual({
       b: { own: 'B', parents: [] },
       d: { own: 'D', parents: [] }
     });
