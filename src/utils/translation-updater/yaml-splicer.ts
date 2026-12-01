@@ -416,35 +416,47 @@ function locateDeletionTarget(
   return { keyPath, parentMap: current, leafKey, leafItem, ancestorChain };
 }
 
-// A key goes with the comment lines above it (its description) and its inline
-// comment. The node's full range is not used: it also covers comment lines that
-// belong to the next key.
-function computeDeletionRange(
-  source: string,
-  start: number,
-  contentEnd: number
-): { start: number; end: number } {
+function trimDeletionRange(source: string, start: number, end: number): { start: number; end: number } {
   while (start > 0 && (source[start - 1] === ' ' || source[start - 1] === '\t')) {
     start--;
   }
-  let end = contentEnd;
   if (end > 0 && source[end - 1] !== '\n') {
-    const lineEnd = source.indexOf('\n', end);
-    const rest = source.slice(end, lineEnd === -1 ? source.length : lineEnd).trim();
-    if (rest === '' || rest.startsWith('#')) {
-      end = lineEnd === -1 ? source.length : lineEnd + 1;
+    while (end < source.length && (source[end] === ' ' || source[end] === '\t')) {
+      end++;
+    }
+    if (end < source.length && source[end] === '\n') {
+      end++;
     }
   }
   return { start, end };
 }
 
-function patchForItem(source: string, item: yaml.Pair, commentStart: (offset: number) => number): Patch | null {
+// A block key goes with the comment lines above it (its description) and its
+// inline comment. Its full node range isn't used: that also covers comment lines
+// belonging to the next key. Flow map entries keep their full range, which
+// includes the separator.
+function patchForItem(
+  source: string,
+  item: yaml.Pair,
+  inFlowMap: boolean,
+  commentStart: (offset: number) => number
+): Patch | null {
   const keyRange = getNodeRange(item.key as YamlNode);
   if (!keyRange) return null;
   const valueRange = item.value ? getNodeRange(item.value as YamlNode) : null;
-  const contentEnd = valueRange ? valueRange[1] : keyRange[1];
-  const { start, end } = computeDeletionRange(source, commentStart(keyRange[0]), contentEnd);
-  return { start, end, text: '' };
+  if (inFlowMap) {
+    const { start, end } = trimDeletionRange(source, keyRange[0], valueRange ? valueRange[2] : keyRange[2]);
+    return { start, end, text: '' };
+  }
+
+  const start = commentStart(keyRange[0]);
+  let end = valueRange ? valueRange[1] : keyRange[1];
+  const lineEnd = source.indexOf('\n', end);
+  const rest = source.slice(end, lineEnd === -1 ? source.length : lineEnd).trim();
+  if (rest === '' || rest.startsWith('#')) {
+    end = lineEnd === -1 ? source.length : lineEnd + 1;
+  }
+  return { ...trimDeletionRange(source, start, end), text: '' };
 }
 
 export interface SpliceDeleteResult {
@@ -539,7 +551,10 @@ export function spliceYamlDelete(
 
     // Comments above the locale wrapper are file headers, not a description.
     const commentStart = rootItems.has(itemToEmit) ? (offset: number) => offset : findCommentStart;
-    const patch = patchForItem(source, itemToEmit, commentStart);
+    const parentMap = itemToEmit === target.leafItem
+      ? target.parentMap
+      : target.ancestorChain.find(ancestor => ancestor.itemInParent === itemToEmit)?.map;
+    const patch = patchForItem(source, itemToEmit, Boolean(parentMap?.flow), commentStart);
     if (patch) {
       patches.push(patch);
       emittedItems.add(itemToEmit);
