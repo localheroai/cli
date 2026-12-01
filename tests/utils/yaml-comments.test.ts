@@ -1,0 +1,189 @@
+import { describe, it, expect } from '@jest/globals';
+import { readYamlComments } from '../../src/utils/yaml-comments.js';
+
+const lines = (...rows: string[]): string => `${rows.join('\n')}\n`;
+
+describe('readYamlComments', () => {
+  it('reads the comment lines directly above a key as its own description', () => {
+    const content = lines(
+      'en:',
+      '  page:',
+      '    # Heading of the user list',
+      '    # Shown above the table',
+      '    title: Users',
+      '    intro: All users'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      'page.title': { own: 'Heading of the user list\nShown above the table', parents: [] }
+    });
+  });
+
+  it('reads an inline comment, after the lines above it', () => {
+    const content = lines(
+      'en:',
+      '  # Button label',
+      '  save: Save # keep it short',
+      '  cancel: "Cancel" # on the dialog'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      save: { own: 'Button label\nkeep it short', parents: [] },
+      cancel: { own: 'on the dialog', parents: [] }
+    });
+  });
+
+  it('gives a parent comment to every key below it, outermost first', () => {
+    const content = lines(
+      'en:',
+      '  # Admin area',
+      '  admin:',
+      '    users: # User management',
+      '      # Toast after deleting',
+      '      deleted: User deleted',
+      '      list:',
+      '        empty: No users'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      'admin.users.deleted': { own: 'Toast after deleting', parents: ['Admin area', 'User management'] },
+      'admin.users.list.empty': { parents: ['Admin area', 'User management'] }
+    });
+  });
+
+  it('lets a blank line break the link between a comment and a key', () => {
+    const content = lines(
+      'en:',
+      '  # ---- Users ----',
+      '',
+      '  title: Users',
+      '  # ---- Settings ----',
+      '',
+      '  # Page heading',
+      '  settings: Settings'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      settings: { own: 'Page heading', parents: [] }
+    });
+  });
+
+  it('ignores the locale wrapper and the file header', () => {
+    const content = lines(
+      '# Copyright 2026 Acme',
+      'en: # generated',
+      '  title: Users'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({});
+  });
+
+  it('reads a file without a wrapper', () => {
+    const content = lines('# Heading', 'title: Users');
+
+    expect(readYamlComments(content, [])).toEqual({ title: { own: 'Heading', parents: [] } });
+  });
+
+  it('reads only the given subtree of a multi-language file', () => {
+    const content = lines(
+      'en:',
+      '  # Heading',
+      '  title: Users',
+      'sv:',
+      '  # Rubrik',
+      '  title: Användare'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({ title: { own: 'Heading', parents: [] } });
+  });
+
+  it('uses a plural group comment as the forms\' own, unless a form has its own', () => {
+    const content = lines(
+      'en:',
+      '  # Number of unread messages',
+      '  messages:',
+      '    # Exactly one',
+      '    one: 1 message',
+      '    other: "%{count} messages"'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      'messages.one': { own: 'Exactly one', parents: [] },
+      'messages.other': { own: 'Number of unread messages', parents: [] }
+    });
+  });
+
+  it('names quoted dotted keys the way the payload does', () => {
+    const content = lines('en:', '  # Dotted', '  "a.b": X');
+
+    expect(readYamlComments(content, ['en'])).toEqual({ 'a.b': { own: 'Dotted', parents: [] } });
+  });
+
+  it('does not read # lines inside a block scalar as comments', () => {
+    const content = lines(
+      'en:',
+      '  body: |',
+      '    # Not a comment',
+      '  title: Users'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({});
+  });
+
+  it('keeps an inline comment and the next key\'s comment apart', () => {
+    const content = lines(
+      'en:',
+      '  title: Users # title inline',
+      '    # next own',
+      '  next: Next'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      title: { own: 'title inline', parents: [] },
+      next: { own: 'next own', parents: [] }
+    });
+  });
+
+  it('reads a comment indented differently from its key', () => {
+    const content = lines('en:', ' # Heading', '  title: Users');
+
+    expect(readYamlComments(content, ['en'])).toEqual({ title: { own: 'Heading', parents: [] } });
+  });
+
+  it('gives keys on a flow mapping line no comment of their own', () => {
+    const content = lines(
+      '# Copyright',
+      'en: {title: Users,',
+      '     next: Next}'
+    );
+
+    expect(readYamlComments(content, ['en'])).toEqual({});
+  });
+
+  it('keeps a flow mapping key\'s parent comment', () => {
+    const content = lines('en:', '  # Section', '  section: {title: Users}');
+
+    expect(readYamlComments(content, ['en'])).toEqual({ 'section.title': { parents: ['Section'] } });
+  });
+
+  it('reads CRLF files', () => {
+    const content = 'en:\r\n  # Heading\r\n  title: Users # inline\r\n';
+
+    expect(readYamlComments(content, ['en'])).toEqual({ title: { own: 'Heading\ninline', parents: [] } });
+  });
+
+  it('describes a key whose value is an array or empty', () => {
+    const content = lines('en:', '  # Weekdays', '  days:', '    - Mon', '  # Unused', '  blank:');
+
+    expect(readYamlComments(content, ['en'])).toEqual({
+      days: { own: 'Weekdays', parents: [] },
+      blank: { own: 'Unused', parents: [] }
+    });
+  });
+
+  it('returns an empty map for a file without comments or with a parse error', () => {
+    expect(readYamlComments(lines('en:', '  title: Users'), ['en'])).toEqual({});
+    expect(readYamlComments('en: [unclosed', ['en'])).toEqual({});
+    expect(readYamlComments('', ['en'])).toEqual({});
+  });
+});

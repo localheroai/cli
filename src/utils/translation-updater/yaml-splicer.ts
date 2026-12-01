@@ -13,6 +13,7 @@
  */
 import yaml from 'yaml';
 import { tryParseJsonArray } from './common.js';
+import { commentStartFinder } from '../yaml-comments.js';
 
 type YamlMap = yaml.YAMLMap;
 type YamlNode = yaml.Node | yaml.YAMLMap | yaml.YAMLSeq | yaml.Scalar;
@@ -415,33 +416,31 @@ function locateDeletionTarget(
   return { keyPath, parentMap: current, leafKey, leafItem, ancestorChain };
 }
 
+// A key goes with the comment lines above it (its description) and its inline
+// comment. The node's full range is not used: it also covers comment lines that
+// belong to the next key.
 function computeDeletionRange(
   source: string,
-  keyRange: [number, number, number],
-  nodeEnd: number
+  start: number,
+  contentEnd: number
 ): { start: number; end: number } {
-  let start = keyRange[0];
   while (start > 0 && (source[start - 1] === ' ' || source[start - 1] === '\t')) {
     start--;
   }
-  let end = nodeEnd;
+  let end = contentEnd;
   if (end > 0 && source[end - 1] !== '\n') {
-    while (end < source.length && (source[end] === ' ' || source[end] === '\t')) {
-      end++;
-    }
-    if (end < source.length && source[end] === '\n') {
-      end++;
-    }
+    const lineEnd = source.indexOf('\n', end);
+    end = lineEnd === -1 ? source.length : lineEnd + 1;
   }
   return { start, end };
 }
 
-function patchForItem(source: string, item: yaml.Pair): Patch | null {
+function patchForItem(source: string, item: yaml.Pair, commentStart: (offset: number) => number): Patch | null {
   const keyRange = getNodeRange(item.key as YamlNode);
   if (!keyRange) return null;
   const valueRange = item.value ? getNodeRange(item.value as YamlNode) : null;
-  const nodeEnd = valueRange ? valueRange[2] : keyRange[2];
-  const { start, end } = computeDeletionRange(source, keyRange, nodeEnd);
+  const contentEnd = valueRange ? valueRange[1] : keyRange[1];
+  const { start, end } = computeDeletionRange(source, commentStart(keyRange[0]), contentEnd);
   return { start, end, text: '' };
 }
 
@@ -515,6 +514,8 @@ export function spliceYamlDelete(
 
   const patches: Patch[] = [];
   const emittedItems = new Set<yaml.Pair>();
+  const findCommentStart = commentStartFinder(source);
+  const rootItems = new Set((doc.contents as YamlMap).items);
 
   for (const target of targets) {
     let outermostCollapsedItem: yaml.Pair | null = null;
@@ -533,7 +534,9 @@ export function spliceYamlDelete(
     const itemToEmit = outermostCollapsedItem ?? target.leafItem;
     if (emittedItems.has(itemToEmit)) continue;
 
-    const patch = patchForItem(source, itemToEmit);
+    // Comments above the locale wrapper are file headers, not a description.
+    const commentStart = rootItems.has(itemToEmit) ? (offset: number) => offset : findCommentStart;
+    const patch = patchForItem(source, itemToEmit, commentStart);
     if (patch) {
       patches.push(patch);
       emittedItems.add(itemToEmit);

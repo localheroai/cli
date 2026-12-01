@@ -2,6 +2,7 @@ import chalk from 'chalk';
 import { ApiResponseError, ProjectConfig } from '../types/index.js';
 import type { SkippedDocument, SkippedLanguage } from '../types/index.js';
 import { Spinner } from './spinner.js';
+import type { KeyComments } from './yaml-comments.js';
 
 /**
  * Types for translation processing
@@ -55,6 +56,7 @@ export interface TranslationBatch {
     format: string;
     content: string;
     multi_language?: boolean;
+    comments?: KeyComments;
   };
   localeEntries: string[];
   locales: string[];

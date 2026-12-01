@@ -3,6 +3,7 @@ import { apiRequest, getApiHost } from './client.js';
 import { readErrorBody } from './error-body.js';
 import { getCurrentBranch } from '../utils/git.js';
 import type { KeyIdentifier, SkippedDocument, SkippedLanguage } from '../types/index.js';
+import type { KeyComments } from '../utils/yaml-comments.js';
 
 // Source file for translation
 export interface SourceFile {
@@ -10,6 +11,7 @@ export interface SourceFile {
   content: string;
   format: string;
   multi_language?: boolean;
+  comments?: KeyComments;
 }
 
 // Parameters for creating a translation job
@@ -59,6 +61,7 @@ export async function createTranslationJob(params: CreateTranslationJobParams): 
         content: file.content,
         format: file.format,
         ...(file.multi_language && { multi_language: true }),
+        ...(file.comments && { comments: file.comments }),
         target_paths: params.targetPaths
       })),
       ...(branch && { branch }),

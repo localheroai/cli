@@ -10,6 +10,7 @@ import { isWritableLocale, skippedLocalesLine } from './translation-processor.js
 import { detectMultiLanguage, sourceKeyedLocales } from './multi-language-detection.js';
 import type { IgnoreSummary, RemovedKey } from './ignore-keys.js';
 import { summarizeRemoved } from './ignore-keys.js';
+import { readSourceYamlComments, type KeyComments } from './yaml-comments.js';
 import type {
   ProjectConfig,
   TranslationFile,
@@ -55,6 +56,7 @@ export interface TranslationRecord {
   content: string;
   keys?: KeyIdentifier[];
   multi_language?: boolean;
+  comments?: KeyComments;
 }
 
 export interface FilterOptions {
@@ -323,6 +325,19 @@ export async function readFileContentWithKeys(
   return { content: Buffer.from(content).toString('base64'), keys: [], removed: [] };
 }
 
+// Read from the file itself, before ignored keys are removed: a removed key's
+// comment would otherwise land on the key below it.
+async function readSourceComments(
+  filePath: string,
+  sourceLocale: string,
+  ignoreMatcher?: (keyName: string) => boolean
+): Promise<KeyComments | undefined> {
+  if (getFileFormat(filePath) !== 'yaml') return undefined;
+  const comments = readSourceYamlComments(await fs.readFile(filePath, 'utf8'), sourceLocale);
+  if (!ignoreMatcher) return comments;
+  return Object.fromEntries(Object.entries(comments).filter(([name]) => !ignoreMatcher(name)));
+}
+
 async function readFileContent(
   filePath: string,
   options?: { sourceLanguage?: string; currentLanguage?: string }
@@ -385,6 +400,7 @@ export const importService = {
 
     for (const file of sourceFiles) {
       const fullPath = path.join(basePath, file.path);
+      const comments = await readSourceComments(fullPath, config.sourceLocale);
       allTranslations.push({
         language: file.language,
         format: normalizeFormat(file.format),
@@ -393,7 +409,8 @@ export const importService = {
           sourceLanguage: config.sourceLocale,
           currentLanguage: file.language
         }),
-        multi_language: file.multi_language ?? false
+        multi_language: file.multi_language ?? false,
+        ...(comments && { comments })
       });
     }
 
@@ -524,13 +541,15 @@ export const importService = {
         filterOpts && { ...filterOpts, multiLanguage: file.multi_language }
       );
       allRemoved.push(...fileResult.removed);
+      const comments = await readSourceComments(fullPath, config.sourceLocale, options.ignoreMatcher);
 
       const record: TranslationRecord = {
         language: file.language,
         format: normalizeFormat(file.format),
         filename: file.path,
         content: fileResult.content,
-        multi_language: file.multi_language ?? false
+        multi_language: file.multi_language ?? false,
+        ...(comments && { comments })
       };
 
       if (options.prune) {
