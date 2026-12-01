@@ -122,7 +122,7 @@ en:
 - A comment above a parent key applies to every key below it: `checkout.declined` gets "Checkout flow" as context.
 - A blank line breaks the link, so `# ---- Errors ----` stays a section header.
 - A comment above a plural group (`one`, `other`) describes all its forms.
-- `push` sends every key's description, so editing or removing a comment and running `push` updates or clears it. `translate` and `ci` send the descriptions of the keys they translate, so a key added in a pull request arrives with its own.
+- `push --force` sends every key's description, so after editing or removing comments on keys that already exist, run `npx @localheroai/cli push --force` to update or clear them. `translate` and `ci` send the descriptions of the keys they translate, so a key added in a pull request arrives with its own.
 - Comments in target-language files are ignored. A tool directive such as `# yamllint disable` directly above a key is read as its description too.
 
 For an existing project, run `npx @localheroai/cli push --force` once to send every description. Files uploaded in the dashboard don't carry comments.
