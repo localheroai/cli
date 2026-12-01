@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.0.94] - 2026-12-01
+
 ### Added
 - A comment above a key in a source YAML file becomes the key's description on Localhero.ai. Reviewers see it next to the key, and the AI gets it as context when translating. A comment above a parent key applies to every key below it, an inline comment after the value counts too, and a blank line between a comment and a key keeps them apart. `push --force` sends every key's description, so editing or removing a comment and running it updates or clears the description. `translate` and `ci` send the descriptions of the keys they translate, so a key added in a pull request arrives with its own. For an existing project, run `npx @localheroai/cli push --force` once.
 
