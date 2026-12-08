@@ -209,7 +209,7 @@ describe('translate with articles', () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it('reports a language the server leaves for article updates without failing', async () => {
+  it('reports a language the server skipped without failing', async () => {
     api.restore();
     api = installFakeApi((call) => isArticleJob(call)
       ? jsonResponse({
@@ -221,9 +221,7 @@ describe('translate with articles', () => {
 
     await runner.run();
 
-    expect(runner.output()).toContain(
-      'Not translated yet: articles/en/en.md (sv). New languages for existing articles come with article updates.'
-    );
+    expect(runner.output()).toContain('Not translated: articles/en/en.md (sv), new_language_waits_for_updates');
     expect(existsSync('articles/sv/en.md')).toBe(false);
     expect(process.exitCode).toBeUndefined();
   });

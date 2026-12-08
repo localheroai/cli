@@ -8,6 +8,8 @@ import { splitPluralKey, yamlPluralGroupBasesFromKeys } from './translation-util
 import { parseFile, flattenTranslations, extractLocaleFromPath } from './files.js';
 import { PLURAL_SUFFIX_REGEX, extractBaseKeys } from './po-utils.js';
 import { recordUnreadableFile } from './unreadable-files.js';
+import { PROJECT_CONFIG_FILE } from './config.js';
+import { localeCodesMatch } from './translation-processor.js';
 import { documentFormatFor, documentLocale, isDocumentPath, patternNamesExtension, WIRE_FORMAT_MARKDOWN } from './documents.js';
 
 type FileWithPath = { path: string };
@@ -425,6 +427,28 @@ export function resolveCompareRef(branch: string, verbose = false): string | nul
   }
 }
 
+/**
+ * The output locales this branch added to localhero.json since it left the base
+ * branch, or null when the base branch's localhero.json cannot be read.
+ */
+export function getAddedOutputLocales(config: ProjectConfig): string[] | null {
+  try {
+    const ref = resolveCompareRef(getBaseBranch(config));
+    const content = ref && contentAt({ path: PROJECT_CONFIG_FILE }, ref);
+    if (!content) return null;
+
+    const baseValues: unknown = JSON.parse(content).outputLocales;
+    if (!Array.isArray(baseValues)) return null;
+
+    const baseLocales = baseValues.filter((value): value is string => typeof value === 'string');
+    return config.outputLocales.filter(locale =>
+      !baseLocales.some(baseLocale => localeCodesMatch(baseLocale, locale))
+    );
+  } catch {
+    return null;
+  }
+}
+
 export interface FileDiff {
   oldFlat: Record<string, any>;
   newFlat: Record<string, any>;
@@ -486,7 +510,7 @@ export function flatValuesAt(file: FileLocation, ref: string): Record<string, an
  * A file's content as committed at `ref`, or null when the ref does not have
  * the file.
  */
-function contentAt(file: FileLocation, ref: string): string | null {
+function contentAt(file: Pick<FileLocation, 'path'>, ref: string): string | null {
   try {
     // stderr is piped and git's locale pinned: the missing-at-ref check below reads git's English message
     return execSync(

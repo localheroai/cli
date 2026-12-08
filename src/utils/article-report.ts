@@ -3,8 +3,6 @@ import { escapeAnnotationData } from './ci-context.js';
 import type { DocumentOutcome, DocumentResult } from './translation-processor.js';
 import type { DocumentRefusal } from './documents.js';
 
-const SKIPPED_FOR_UPDATES = 'new_language_waits_for_updates';
-
 type Logger = Pick<Console, 'log' | 'error'>;
 
 export function pluralize(count: number, noun: string): string {
@@ -43,9 +41,7 @@ export function articleReporter(console: Logger) {
     }
 
     for (const { path, locale, reason } of byStatus(documentResult, 'skipped')) {
-      console.log(chalk.blue(reason === SKIPPED_FOR_UPDATES
-        ? `ℹ Not translated yet: ${path} (${locale}). New languages for existing articles come with article updates.`
-        : `ℹ Not translated: ${path} (${locale}), ${reason}`));
+      console.log(chalk.blue(`ℹ Not translated: ${path} (${locale}), ${reason}`));
     }
     for (const { path, locale, reason } of byStatus(documentResult, 'refused')) {
       annotate('warning', `Article skipped: ${path} (${locale}), ${reason}`);
