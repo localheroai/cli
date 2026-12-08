@@ -165,20 +165,21 @@ function withoutOurValues(changes: TargetChange[], targetFile: TranslationFile, 
   if (changes.length === 0) return changes;
 
   try {
-    const ours = valuesWrittenBy(translateCommits(targetFile.path, mergeBase), targetFile);
-    return changes.filter(change => !ours.get(change.key)?.has(change.value));
+    const ours = latestValuesWrittenBy(translateCommits(targetFile.path, mergeBase), targetFile);
+    return changes.filter(change => ours.get(change.key) !== change.value);
   } catch {
     return changes;
   }
 }
 
-function valuesWrittenBy(commits: string[], file: TranslationFile): Map<string, Set<string>> {
-  const written = new Map<string, Set<string>>();
+// Per key, the value the newest of the commits (given newest first) wrote.
+function latestValuesWrittenBy(commits: string[], file: TranslationFile): Map<string, string> {
+  const written = new Map<string, string>();
   for (const commit of commits) {
     const before = flatValuesAt(file, `${commit}^`) ?? {};
     for (const [key, value] of Object.entries(flatValuesAt(file, commit) ?? {})) {
-      if (typeof value === 'string' && before[key] !== value) {
-        written.set(key, (written.get(key) ?? new Set<string>()).add(value));
+      if (typeof value === 'string' && before[key] !== value && !written.has(key)) {
+        written.set(key, value);
       }
     }
   }

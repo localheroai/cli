@@ -158,6 +158,25 @@ describe('translate --changed-only on a branch that adds a language', () => {
     ]);
   });
 
+  it('sends a hand edit that restores an earlier translation of the added language', async () => {
+    startBranch(() => writeConfig(baseConfig));
+    writeConfig(branchConfig);
+    commitAll('add Norwegian');
+    await translateRunner(branchConfig).run({ changedOnly: true });
+    commitAll('Update translations');
+    const first = readFileSync('articles/nb/en.md', 'utf-8');
+    write('articles/nb/en.md', '# Second translation\n');
+    commitAll('Update translations');
+    write('articles/nb/en.md', first);
+    commitAll('restore the first translation');
+    api.calls.length = 0;
+
+    await translateRunner(branchConfig).run({ changedOnly: true });
+
+    const imported = api.callsTo('/pull_request_imports').flatMap(call => call.body.files);
+    expect(imported.map((file: any) => file.path)).toEqual(['articles/nb/en.md']);
+  });
+
   it('keeps reviewing other languages when Localhero filled more values than the review limit', async () => {
     const keys = Array.from({ length: 1001 }, (_, i) => `    key${i}: Value ${i}`).join('\n');
     startBranch(() => {
