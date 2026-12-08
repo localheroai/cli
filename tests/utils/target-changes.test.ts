@@ -4,7 +4,8 @@ const mockExecSync = jest.fn();
 const mockReadFileSync = jest.fn();
 
 jest.unstable_mockModule('child_process', () => ({
-  execSync: mockExecSync
+  execSync: mockExecSync,
+  execFileSync: jest.fn()
 }));
 
 import * as actualFs from 'fs';

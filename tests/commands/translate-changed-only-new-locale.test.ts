@@ -138,6 +138,49 @@ describe('translate --changed-only on a branch that adds a language', () => {
     expect(runner.output()).not.toContain('New language on this branch');
   });
 
+  it('sends a hand edit of the added language for review, not the values Localhero wrote', async () => {
+    startBranch(() => writeConfig(baseConfig));
+    writeConfig(branchConfig);
+    commitAll('add Norwegian');
+    await translateRunner(branchConfig).run({ changedOnly: true });
+    commitAll('Update translations');
+    write('categories/nb/topics.yml', readFileSync('categories/nb/topics.yml', 'utf-8').replace('billing: Billing', 'billing: Fakturering'));
+    write('articles/nb/en.md', '# Engelsk\n');
+    commitAll('fix Norwegian by hand');
+    api.calls.length = 0;
+
+    await translateRunner(branchConfig).run({ changedOnly: true });
+
+    const imported = api.callsTo('/pull_request_imports').flatMap(call => call.body.files);
+    expect(imported.map((file: any) => [file.path, file.changes.map((change: any) => change.key)])).toEqual([
+      ['categories/nb/topics.yml', ['topics.billing']],
+      ['articles/nb/en.md', ['en.md']]
+    ]);
+  });
+
+  it('keeps reviewing other languages when Localhero filled more values than the review limit', async () => {
+    const keys = Array.from({ length: 1001 }, (_, i) => `    key${i}: Value ${i}`).join('\n');
+    startBranch(() => {
+      writeConfig(baseConfig);
+      write('categories/en/many.yml', `en:\n  many:\n${keys}\n`);
+      write('categories/sv/many.yml', `sv:\n  many:\n${keys}\n`);
+    });
+    writeConfig(branchConfig);
+    commitAll('add Norwegian');
+    await translateRunner(branchConfig).run({ changedOnly: true });
+    commitAll('Update translations');
+    write('categories/sv/topics.yml', 'sv:\n  topics:\n    billing: Fakturor\n    reports: Rapporter\n');
+    commitAll('fix Swedish by hand');
+    api.calls.length = 0;
+    const runner = translateRunner(branchConfig);
+
+    await runner.run({ changedOnly: true });
+
+    expect(runner.output()).not.toContain('Skipping translation ingestion');
+    const imported = api.callsTo('/pull_request_imports').flatMap(call => call.body.files);
+    expect(imported.map((file: any) => file.path)).toEqual(['categories/sv/topics.yml']);
+  });
+
   it.each([
     ['is not committed on the base branch', () => undefined],
     ['cannot be parsed on the base branch', () => write('localhero.json', '{ "outputLocales": [')]

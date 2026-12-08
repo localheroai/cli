@@ -6,8 +6,11 @@ import {
   getBaseBranch,
   resolveCompareRef,
   diffFileKeys,
-  extractLocaleContent
+  extractLocaleContent,
+  flatValuesAt,
+  getAddedOutputLocales
 } from './git-changes.js';
+import { translateCommits } from './translate-commits.js';
 import { parseFile, flattenTranslations } from './files.js';
 import { findTargetFile } from './translation-utils.js';
 import { recordUnreadableFile } from './unreadable-files.js';
@@ -63,10 +66,12 @@ export function detectTargetChanges(
   const result: TargetChangeFile[] = [];
   let totalChanges = 0;
   const sourceValuesFor = buildSourceValueLookup(sourceFiles);
+  const addedLocales = getAddedOutputLocales(config) ?? [];
 
   for (const [locale, targetFiles] of Object.entries(targetFilesByLocale)) {
     for (const targetFile of targetFiles) {
-      const changes = detectFileChanges(targetFile, resolvedRef, verbose);
+      const detected = detectFileChanges(targetFile, resolvedRef, verbose);
+      const changes = addedLocales.includes(locale) ? withoutOurValues(detected, targetFile, resolvedRef) : detected;
       if (changes.length === 0) continue;
 
       const sourcePath = sourcePathFor(targetFile, locale, sourceFiles, targetFiles, config);
@@ -149,6 +154,35 @@ function documentChangeFile(
 function skipIngestion(reason: string): null {
   console.log(chalk.yellow(`Skipping translation ingestion and alignment: ${reason}`));
   return null;
+}
+
+/**
+ * A language the branch added is filled by our translate commits. That text is
+ * Localhero's own, not an edit to review, so only what someone changed since is
+ * sent. Whenever that cannot be told, every change is sent, as for other languages.
+ */
+function withoutOurValues(changes: TargetChange[], targetFile: TranslationFile, mergeBase: string): TargetChange[] {
+  if (changes.length === 0) return changes;
+
+  try {
+    const ours = valuesWrittenBy(translateCommits(targetFile.path, mergeBase), targetFile);
+    return changes.filter(change => !ours.get(change.key)?.has(change.value));
+  } catch {
+    return changes;
+  }
+}
+
+function valuesWrittenBy(commits: string[], file: TranslationFile): Map<string, Set<string>> {
+  const written = new Map<string, Set<string>>();
+  for (const commit of commits) {
+    const before = flatValuesAt(file, `${commit}^`) ?? {};
+    for (const [key, value] of Object.entries(flatValuesAt(file, commit) ?? {})) {
+      if (typeof value === 'string' && before[key] !== value) {
+        written.set(key, (written.get(key) ?? new Set<string>()).add(value));
+      }
+    }
+  }
+  return written;
 }
 
 function detectFileChanges(
