@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.0.95] - 2026-12-09
+
 ### Changed
 - `ci` on a pull request that adds a language to `outputLocales` now translates every key and article missing in that language. Before, it only looked at changed keys and sent nothing for the new language. Languages that were already there still get only the changed keys.
 
