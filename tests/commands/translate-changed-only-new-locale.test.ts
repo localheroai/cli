@@ -177,6 +177,26 @@ describe('translate --changed-only on a branch that adds a language', () => {
     expect(imported.map((file: any) => file.path)).toEqual(['articles/nb/en.md']);
   });
 
+  it('sends a hand edit undone back to the Localhero translation, so the review drops the edit', async () => {
+    startBranch(() => writeConfig(baseConfig));
+    writeConfig(branchConfig);
+    commitAll('add Norwegian');
+    await translateRunner(branchConfig).run({ changedOnly: true });
+    commitAll('Update translations');
+    const filled = readFileSync('categories/nb/topics.yml', 'utf-8');
+    write('categories/nb/topics.yml', filled.replace('billing: Billing', 'billing: Fakturering'));
+    commitAll('fix Norwegian by hand');
+    write('categories/nb/topics.yml', filled);
+    commitAll('undo the hand edit');
+    api.calls.length = 0;
+
+    await translateRunner(branchConfig).run({ changedOnly: true });
+
+    const imported = api.callsTo('/pull_request_imports').flatMap(call => call.body.files);
+    expect(imported.map((file: any) => [file.path, file.changes.map((change: any) => [change.key, change.value])]))
+      .toEqual([['categories/nb/topics.yml', [['topics.billing', 'Billing']]]]);
+  });
+
   it('keeps reviewing other languages when Localhero filled more values than the review limit', async () => {
     const keys = Array.from({ length: 1001 }, (_, i) => `    key${i}: Value ${i}`).join('\n');
     startBranch(() => {

@@ -10,7 +10,7 @@ import {
   flatValuesAt,
   getAddedOutputLocales
 } from './git-changes.js';
-import { translateCommits } from './translate-commits.js';
+import { commitsChanging, type FileCommit } from './translate-commits.js';
 import { parseFile, flattenTranslations } from './files.js';
 import { findTargetFile } from './translation-utils.js';
 import { recordUnreadableFile } from './unreadable-files.js';
@@ -158,32 +158,34 @@ function skipIngestion(reason: string): null {
 
 /**
  * A language the branch added is filled by our translate commits. That text is
- * Localhero's own, not an edit to review, so only what someone changed since is
- * sent. Whenever that cannot be told, every change is sent, as for other languages.
+ * Localhero's own, not an edit to review, so a value is left out while our
+ * commit is the last one that changed it. Whenever that cannot be told, every
+ * change is sent, as for other languages.
  */
 function withoutOurValues(changes: TargetChange[], targetFile: TranslationFile, mergeBase: string): TargetChange[] {
   if (changes.length === 0) return changes;
 
   try {
-    const ours = latestValuesWrittenBy(translateCommits(targetFile.path, mergeBase), targetFile);
+    const ours = valuesLastChangedByUs(commitsChanging(targetFile.path, mergeBase), targetFile);
     return changes.filter(change => ours.get(change.key) !== change.value);
   } catch {
     return changes;
   }
 }
 
-// Per key, the value the newest of the commits (given newest first) wrote.
-function latestValuesWrittenBy(commits: string[], file: TranslationFile): Map<string, string> {
-  const written = new Map<string, string>();
-  for (const commit of commits) {
+// Per key, the value of the newest commit (given newest first) that changed it, when that is ours.
+function valuesLastChangedByUs(commits: FileCommit[], file: TranslationFile): Map<string, string> {
+  const seen = new Set<string>();
+  const ours = new Map<string, string>();
+  for (const { commit, isTranslate } of commits) {
     const before = flatValuesAt(file, `${commit}^`) ?? {};
     for (const [key, value] of Object.entries(flatValuesAt(file, commit) ?? {})) {
-      if (typeof value === 'string' && before[key] !== value && !written.has(key)) {
-        written.set(key, value);
-      }
+      if (seen.has(key) || before[key] === value) continue;
+      seen.add(key);
+      if (isTranslate && typeof value === 'string') ours.set(key, value);
     }
   }
-  return written;
+  return ours;
 }
 
 function detectFileChanges(
