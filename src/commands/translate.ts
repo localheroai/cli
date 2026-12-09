@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import { nanoid } from 'nanoid';
 import { execSync } from 'child_process';
-import { configService, type ConfigService } from '../utils/config.js';
+import { configService, PROJECT_CONFIG_FILE, type ConfigService } from '../utils/config.js';
 import { findTranslationFiles } from '../utils/files.js';
 import { createTranslationJob, checkJobStatus, finalizeTranslationJobs, FinalizeError } from '../api/translations.js';
 import { updateTranslationFile } from '../utils/translation-updater/index.js';
@@ -12,7 +12,8 @@ import {
   filterByGitChanges,
   isGitAvailable,
   getManifestForFinalize,
-  getRemovedKeysManifestForFinalize
+  getRemovedKeysManifestForFinalize,
+  getAddedOutputLocales
 } from '../utils/git-changes.js';
 import { getCurrentBranch, getHeadSha } from '../utils/git.js';
 import {
@@ -220,6 +221,34 @@ function withoutDocuments<T>(manifest: Record<string, T> | null): Record<string,
   return manifest && Object.fromEntries(Object.entries(manifest).filter(([path]) => !isDocumentPath(path)));
 }
 
+
+/**
+ * A language the branch added to localhero.json has nothing translated yet, so
+ * every key and article missing in it is sent, not only the changed ones.
+ */
+function missingInAddedLocales(
+  missingByLocale: Record<string, MissingLocaleEntry>,
+  config: ProjectConfig,
+  verbose: boolean,
+  console: Pick<Console, 'log'>
+): Record<string, MissingLocaleEntry> {
+  const addedLocales = getAddedOutputLocales(config);
+  if (addedLocales === null) {
+    if (verbose) {
+      console.log(chalk.yellow(`Could not read the languages in ${PROJECT_CONFIG_FILE} on the base branch. A language added on this branch gets only the changed keys.`));
+    }
+    return {};
+  }
+
+  const missing = Object.fromEntries(
+    Object.entries(missingByLocale).filter(([, entry]) => addedLocales.includes(entry.locale))
+  );
+  const locales = [...new Set(Object.values(missing).map(entry => entry.locale))];
+  if (locales.length > 0) {
+    console.log(chalk.blue(`ℹ New language on this branch: ${locales.join(', ')}. Translating everything missing in it.`));
+  }
+  return missing;
+}
 
 function keyFilesOnly<T extends { documentFormat?: string }>(files: T[]): T[] {
   return files.filter(file => !file.documentFormat);
@@ -715,7 +744,8 @@ export async function translate(options: TranslationOptions = {}, deps: Translat
     // A new article reworded after its translation was committed is missing nothing, yet out of date.
     const resend = changedMissing ? findDocumentsToResend(sourceDocuments, targetFilesByLocale, config) : {};
     Object.assign(allMissingDocuments, resend);
-    const filtered = changedMissing && { ...changedMissing, ...resend };
+    const inAddedLocales = changedMissing ? missingInAddedLocales(missingByLocale, config, !!verbose, console) : {};
+    const filtered = changedMissing && { ...changedMissing, ...resend, ...inAddedLocales };
 
     if (stoppedOnUnreadableFiles()) return;
 

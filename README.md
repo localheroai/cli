@@ -187,7 +187,7 @@ Translating your missing keys:
 
 **`--verbose`**: Enable verbose logging for the translation process.
 
-**`--changed-only`**: Only translate keys that have changed in the current branch _[experimental]_
+**`--changed-only`**: Only translate keys that have changed in the current branch. A language the branch added to `outputLocales` gets every missing key and article _[experimental]_
 
 ```bash
 npx @localheroai/cli translate --changed-only
@@ -222,7 +222,7 @@ A specialized command for running in CI/CD environments (GitHub Actions etc.). T
 - Removes `syncTriggerId` after successful sync
 
 **Translate Mode** (default):
-- **On feature branches**: Only translates changed keys (using `--changed-only` mode)
+- **On feature branches**: Only translates changed keys (using `--changed-only` mode), plus everything missing in a language the branch added
 - **On main/master**: Translates all missing keys
 
 Both modes automatically commit changes to your repository when running in GitHub Actions.

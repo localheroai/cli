@@ -6,8 +6,11 @@ import {
   getBaseBranch,
   resolveCompareRef,
   diffFileKeys,
-  extractLocaleContent
+  extractLocaleContent,
+  flatValuesAt,
+  getAddedOutputLocales
 } from './git-changes.js';
+import { commitsChanging, type FileCommit } from './translate-commits.js';
 import { parseFile, flattenTranslations } from './files.js';
 import { findTargetFile } from './translation-utils.js';
 import { recordUnreadableFile } from './unreadable-files.js';
@@ -63,10 +66,12 @@ export function detectTargetChanges(
   const result: TargetChangeFile[] = [];
   let totalChanges = 0;
   const sourceValuesFor = buildSourceValueLookup(sourceFiles);
+  const addedLocales = getAddedOutputLocales(config) ?? [];
 
   for (const [locale, targetFiles] of Object.entries(targetFilesByLocale)) {
     for (const targetFile of targetFiles) {
-      const changes = detectFileChanges(targetFile, resolvedRef, verbose);
+      const detected = detectFileChanges(targetFile, resolvedRef, verbose);
+      const changes = addedLocales.includes(locale) ? withoutOurValues(detected, targetFile, resolvedRef) : detected;
       if (changes.length === 0) continue;
 
       const sourcePath = sourcePathFor(targetFile, locale, sourceFiles, targetFiles, config);
@@ -149,6 +154,38 @@ function documentChangeFile(
 function skipIngestion(reason: string): null {
   console.log(chalk.yellow(`Skipping translation ingestion and alignment: ${reason}`));
   return null;
+}
+
+/**
+ * A language the branch added is filled by our translate commits. That text is
+ * Localhero's own, not an edit to review, so a value is left out while our
+ * commit is the last one that changed it. Whenever that cannot be told, every
+ * change is sent, as for other languages.
+ */
+function withoutOurValues(changes: TargetChange[], targetFile: TranslationFile, mergeBase: string): TargetChange[] {
+  if (changes.length === 0) return changes;
+
+  try {
+    const ours = valuesLastChangedByUs(commitsChanging(targetFile.path, mergeBase), targetFile);
+    return changes.filter(change => ours.get(change.key) !== change.value);
+  } catch {
+    return changes;
+  }
+}
+
+// Per key, the value of the newest commit (given newest first) that changed it, when that is ours.
+function valuesLastChangedByUs(commits: FileCommit[], file: TranslationFile): Map<string, string> {
+  const seen = new Set<string>();
+  const ours = new Map<string, string>();
+  for (const { commit, isTranslate } of commits) {
+    const before = flatValuesAt(file, `${commit}^`) ?? {};
+    for (const [key, value] of Object.entries(flatValuesAt(file, commit) ?? {})) {
+      if (seen.has(key) || before[key] === value) continue;
+      seen.add(key);
+      if (isTranslate && typeof value === 'string') ours.set(key, value);
+    }
+  }
+  return ours;
 }
 
 function detectFileChanges(
